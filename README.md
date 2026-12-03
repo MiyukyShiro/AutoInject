@@ -4,7 +4,11 @@ A payload for jailbroken PS5 consoles. It loads your payloads into each game whe
 game starts, sets up in-game mod menus in one click, and loads your chosen payloads at
 console start (BootManager). It shows a web page in German or English.
 
-*Deutsch weiter unten.*
+[![Watch the demo video](docs/demo.png)](https://github.com/MiyukyShiro/AutoInject/releases/download/v3.2/AutoInject-demo.mp4)
+
+**[Download AutoInject 3.2](https://github.com/MiyukyShiro/AutoInject/releases/latest)** · *Deutsch weiter unten.*
+
+![The AutoInject web page](docs/screenshot.png)
 
 ## What it does
 
