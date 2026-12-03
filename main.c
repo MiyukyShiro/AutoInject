@@ -44,7 +44,7 @@
 #define DEFAULT_DELAY 20
 #define MAX_TITLES    512
 #define MAX_PAYLOADS  32
-#define VERSION       "3.3"
+#define VERSION       "3.4"
 
 /* page/notification language: ROOT/language.txt holds "de" or "en" */
 #define LANG_FILE     ROOT "/language.txt"
@@ -69,6 +69,23 @@ extern const char icon_start[];
 extern const char icon_end[];
 
 #include <dlfcn.h>
+#include <ps5/kernel.h>
+
+/* Firmware as 0xMMmm (BCD), e.g. 0x1360 for 13.60; 0 = unknown */
+static unsigned
+fw_code(void) {
+  static unsigned fw;
+  if(!fw) fw = (kernel_get_fw_version() >> 16) & 0xffff;
+  return fw;
+}
+
+static const char*
+fw_text(void) {
+  static char s[8];
+  unsigned v = fw_code();
+  if(!s[0]) snprintf(s, sizeof(s), "%x.%02x", v >> 8, v & 0xff);
+  return s;
+}
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -1113,6 +1130,7 @@ static void* update_thread(void *arg);   /* update.c: arg NULL = after boot, els
 static char g_boot_summary[160] = "";   /* "" = not run yet */
 static void  render_boot_setup(FILE *f);              /* download.c */
 static void  boot_setup_set(const char *role, int on); /* download.c */
+static void  boot_starter_start(void);                 /* download.c */
 
 
 static void
@@ -2599,13 +2617,13 @@ web_thread(void *arg) {
       close(c);
       continue;
     }
-    /* BootManager setup: GET /boot/set?r=<role>&on=0|1 */
-    if(!strncmp(req, "GET /boot/set?", 14)) {
+    /* BootManager setup: GET /boot/set?r=<role>&on=0|1, GET /boot/starter */
+    if(!strncmp(req, "GET /boot/set?", 14) || !strncmp(req, "GET /boot/starter", 17)) {
       char role[32], on[4];
-      if(query_arg(req, "r", role, sizeof(role)) && query_arg(req, "on", on, sizeof(on))) {
+      if(!strncmp(req, "GET /boot/starter", 17)) boot_starter_start();
+      else if(query_arg(req, "r", role, sizeof(role)) && query_arg(req, "on", on, sizeof(on)))
         boot_setup_set(role, on[0] == '1');
-        sleep(1);
-      }
+      sleep(1);
       const char *redir = "HTTP/1.1 303 See Other\r\nLocation: /boot\r\n"
                           "Content-Length: 0\r\nConnection: close\r\n\r\n";
       write(c, redir, strlen(redir));
@@ -2839,7 +2857,8 @@ main(void) {
   }
 
   mkdir(ROOT, 0777);
-  logf_("AutoInject " VERSION " starting, pid %d", getpid());
+  logf_("AutoInject " VERSION " starting, pid %d, firmware %s (raw 0x%08x)", getpid(), fw_text(),
+        kernel_get_fw_version());
   write_readme();
   scan_folders();
   create_game_folders();
