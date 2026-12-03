@@ -10,6 +10,8 @@ console start (BootManager). It shows a web page in German or English.
 
 ![The AutoInject web page](docs/screenshot.png)
 
+![The BootManager page](docs/bootmanager.png)
+
 ## What it does
 
 - **A folder per game** in `/data/autoinject/<game>/`. Payloads (`.elf`/`.bin`) that
