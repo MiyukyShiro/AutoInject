@@ -44,7 +44,7 @@
 #define DEFAULT_DELAY 20
 #define MAX_TITLES    512
 #define MAX_PAYLOADS  32
-#define VERSION       "3.2"
+#define VERSION       "3.3"
 
 /* page/notification language: ROOT/language.txt holds "de" or "en" */
 #define LANG_FILE     ROOT "/language.txt"
@@ -1111,6 +1111,8 @@ static int g_boot_running = 0;
 static void  render_updates(FILE *f);    /* update.c */
 static void* update_thread(void *arg);   /* update.c: arg NULL = after boot, else button */
 static char g_boot_summary[160] = "";   /* "" = not run yet */
+static void  render_boot_setup(FILE *f);              /* download.c */
+static void  boot_setup_set(const char *role, int on); /* download.c */
 
 
 static void
@@ -1604,6 +1606,7 @@ render_boot_page(FILE *f) {
         "a.btn{display:inline-block;background:#1f8a5e;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;margin:0 10px 24px 0;font-size:18px}"
         "pre{background:#07120e;padding:16px;border-radius:12px;font-size:14px;white-space:pre-wrap;max-height:380px;overflow:auto}"
         "a.btn.small{padding:8px 16px;font-size:16px;margin:0 0 0 8px}a.btn.grey{background:#2a4a3e}"
+        ".dim{color:#6f9585}.hint{background:#173a2e;border-left:4px solid #4be3a2;padding:12px 16px;border-radius:8px;font-size:18px}"
         "</style></head><body>", f);
   char pm[256];
   pm_status(pm, sizeof(pm));
@@ -1645,6 +1648,7 @@ render_boot_page(FILE *f) {
            " &middot; kstuff, elfldr und AutoInject l&auml;dt der Payload Manager</p>",
            "</table><p class='sub'>Order and selection: " BOOT_FILE
            " &middot; kstuff, elfldr and AutoInject are loaded by the Payload Manager</p>"), f);
+  render_boot_setup(f);
   render_updates(f);
   fprintf(f, "<h2>%s</h2><pre>", TR("Protokoll", "Log"));
   size_t len;
@@ -2587,6 +2591,19 @@ web_thread(void *arg) {
         pthread_t th;
         g_boot_running = 1;
         pthread_create(&th, NULL, boot_thread, NULL);
+        sleep(1);
+      }
+      const char *redir = "HTTP/1.1 303 See Other\r\nLocation: /boot\r\n"
+                          "Content-Length: 0\r\nConnection: close\r\n\r\n";
+      write(c, redir, strlen(redir));
+      close(c);
+      continue;
+    }
+    /* BootManager setup: GET /boot/set?r=<role>&on=0|1 */
+    if(!strncmp(req, "GET /boot/set?", 14)) {
+      char role[32], on[4];
+      if(query_arg(req, "r", role, sizeof(role)) && query_arg(req, "on", on, sizeof(on))) {
+        boot_setup_set(role, on[0] == '1');
         sleep(1);
       }
       const char *redir = "HTTP/1.1 303 See Other\r\nLocation: /boot\r\n"
