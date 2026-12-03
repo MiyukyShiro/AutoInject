@@ -419,3 +419,173 @@ menu_needs_start(const char *id) {
   if(pthread_create(&th, NULL, need_thread, NULL)) g_need_running = 0;
   else pthread_detach(th);
 }
+
+
+/* ---------- BootManager setup: choose payloads with a click ----------
+   Switching one on that is not installed installs it through the Payload
+   Manager first (need_thread), so a new user never has to edit boot.txt. */
+
+typedef struct {
+  const char *role;   /* boot.txt name (g_roles) */
+  const char *pmid;   /* Payload Manager repository id, NULL = local only */
+  const char *de, *en;
+} setup_t;
+
+static const setup_t g_setup[] = {
+  {"etahen",          "etahen",               "Homebrew-Erweiterung: Debug-Einstellungen, Homebrew-Starter, Plugins",
+                                              "Homebrew extension: debug settings, homebrew launcher, plugins"},
+  {"shadowmountplus", "shadowmountplus",      "Bindet Spiel-Abbilder vom Speicher ein",
+                                              "Mounts game images from storage"},
+  {"nanodns",         "nanodns",              "Lokaler DNS, sperrt Sony-Update-Server",
+                                              "Local DNS that blocks Sony update servers"},
+  {"pkgmgr",          "pkg-manager",          "Installiert PKG-Dateien",
+                                              "Installs PKG files"},
+  {"webfm",           "ps5-web-file-manager", "Dateimanager im Browser",
+                                              "File manager in the browser"},
+  {"ftpsrv",          "ftpsrv",               "FTP-Server (Port 2121) f&uuml;r Dateien vom PC",
+                                              "FTP server (port 2121) for files from your PC"},
+  {"cheatrunner",     "cheatrunner",          "Cheats und Spiel-Patches",
+                                              "Cheats and game patches"},
+  {"garlic",          "garlic-savemgr",       "Spielst&auml;nde sichern und zur&uuml;ckspielen",
+                                              "Back up and restore saves"},
+  {"ps5debug",        "ps5debug-ng",          "Debugger (Port 744), n&ouml;tig f&uuml;r Leonida",
+                                              "Debugger (port 744), needed by Leonida"},
+  {"ps5library",      NULL,                   "Spielebibliothek-Kachel",
+                                              "Game library tile"},
+  {"titan",           NULL,                   "TITAN-CORE",
+                                              "TITAN-CORE"},
+  {"noupdate",        NULL,                   "Blockiert System-Updates",
+                                              "Blocks system updates"},
+  {"ps5upload",       "ps5upload",            "Verbindung zur PC-App ps5upload",
+                                              "Connection to the ps5upload PC app"},
+};
+#define NSETUP (int)(sizeof(g_setup) / sizeof(g_setup[0]))
+
+
+/* 1 if role is switched on (a line without #) in boot.txt text */
+static int
+boot_txt_has(const char *txt, const char *role) {
+  size_t n = strlen(role);
+  for(const char *p = txt; p && *p; ) {
+    const char *e = strchr(p, '\n');
+    size_t len = e ? (size_t)(e - p) : strlen(p);
+    while(len && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+    while(len && (*p == ' ' || *p == '\t')) { p++; len--; }
+    if(len == n && !strncmp(p, role, n)) return 1;
+    p = e ? e + 1 : NULL;
+  }
+  return 0;
+}
+
+
+/* "role" -> "#role"; returns 1 if boot.txt changed */
+static int
+boot_txt_disable(const char *role) {
+  char *txt = read_file(BOOT_FILE, NULL), *save = NULL;
+  char *out;
+  int changed = 0;
+  if(!txt) return 0;
+  if(!(out = malloc(strlen(txt) + 64))) { free(txt); return 0; }
+  out[0] = 0;
+  for(char *l = strtok_r(txt, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+    char t[256];
+    snprintf(t, sizeof(t), "%s", l);
+    trim(t);
+    if(!strcmp(t, role)) { strcat(out, "#"); strcat(out, t); changed = 1; }
+    else strcat(out, l);
+    strcat(out, "\n");
+  }
+  if(changed) write_file(BOOT_FILE, out);
+  free(out);
+  free(txt);
+  return changed;
+}
+
+
+static const setup_t*
+setup_by_role(const char *role) {
+  for(int i = 0; i < NSETUP; i++) if(!strcmp(g_setup[i].role, role)) return &g_setup[i];
+  return NULL;
+}
+
+
+/* GET /boot/set?r=<role>&on=0|1 */
+static void
+boot_setup_set(const char *role, int on) {
+  const setup_t *s = setup_by_role(role);
+  const role_t *r = NULL;
+  char path[600], file[160];
+  pthread_t th;
+
+  if(!s) return;
+  if(!on) {
+    if(boot_txt_disable(role)) logf_("setup: %s switched off in boot.txt", role);
+    return;
+  }
+  if(!resolve_payload(role, path, sizeof(path), file, sizeof(file), &r)) {
+    if(boot_txt_enable(role)) logf_("setup: %s switched on in boot.txt", role);
+    if(!g_boot_running) {   /* load it now, the BootManager skips what runs */
+      g_boot_running = 1;
+      if(!pthread_create(&th, NULL, boot_thread, NULL)) pthread_detach(th);
+      else g_boot_running = 0;
+    }
+    return;
+  }
+  if(!s->pmid) { logf_("setup: %s is not installed and only exists as a local payload", role); return; }
+  if(g_need_running) { logf_("setup: busy, try %s again in a moment", role); return; }
+  g_need_running = 1;
+  snprintf(g_need, sizeof(g_need), "%s>%s", s->pmid, role);
+  logf_("setup: installing %s through the Payload Manager", s->pmid);
+  if(pthread_create(&th, NULL, need_thread, NULL)) g_need_running = 0;
+  else pthread_detach(th);
+}
+
+
+static void
+render_boot_setup(FILE *f) {
+  char *txt = read_file(BOOT_FILE, NULL);
+  int any = 0;
+
+  for(int i = 0; i < NSETUP && txt; i++) any |= boot_txt_has(txt, g_setup[i].role);
+  fprintf(f, "<h2>%s</h2>", TR("Einrichtung", "Setup"));
+  if(!any)
+    fputs(TR("<p class='hint'>Noch nichts ausgew&auml;hlt. Schalte unten ein, was beim Konsolenstart "
+             "geladen werden soll. Fehlt ein Payload, installiert AutoInject ihn &uuml;ber den Payload Manager.</p>",
+             "<p class='hint'>Nothing chosen yet. Switch on below what should load at console start. "
+             "If a payload is missing, AutoInject installs it through the Payload Manager.</p>"), f);
+  fprintf(f, "<table><tr><th>Payload</th><th>%s</th><th>%s</th><th></th></tr>",
+          TR("Wof&uuml;r", "What for"), TR("Zustand", "State"));
+  for(int i = 0; i < NSETUP; i++) {
+    const setup_t *s = &g_setup[i];
+    const role_t *r = NULL;
+    char path[600], file[160];
+    int inst = !resolve_payload(s->role, path, sizeof(path), file, sizeof(file), &r);
+    int on = txt && boot_txt_has(txt, s->role);
+    const char *gt = strchr(g_need, '>');
+    int busy = g_need_running && gt && !strcmp(gt + 1, s->role);
+    int runs = r && ((r->proc && proc_running(r->proc)) || (r->port && port_open(r->port)));
+
+    fprintf(f, "<tr><td>%s</td><td>%s</td><td class='%s'>", s->role, TR(s->de, s->en),
+            busy ? "" : on ? "ok" : inst ? "" : "dim");
+    if(busy)       fputs(TR("wird installiert &hellip;", "installing &hellip;"), f);
+    else if(on)    fputs(TR("AN", "ON"), f);
+    else if(inst)  fputs(TR("installiert, aus", "installed, off"), f);
+    else           fputs(TR("nicht installiert", "not installed"), f);
+    if(runs) fputs(TR(" &middot; l&auml;uft", " &middot; running"), f);
+    fputs("</td><td>", f);
+    if(busy) ;
+    else if(on)
+      fprintf(f, "<a class='btn small grey' href='/boot/set?r=%s&on=0'>%s</a>", s->role, TR("Ausschalten", "Switch off"));
+    else if(inst)
+      fprintf(f, "<a class='btn small' href='/boot/set?r=%s&on=1'>%s</a>", s->role, TR("Einschalten", "Switch on"));
+    else if(s->pmid)
+      fprintf(f, "<a class='btn small' href='/boot/set?r=%s&on=1'>%s</a>", s->role,
+              TR("Installieren und einschalten", "Install and switch on"));
+    else
+      fputs(TR("<span class='dim'>nur als lokaler Payload</span>", "<span class='dim'>local payload only</span>"), f);
+    fputs("</td></tr>", f);
+  }
+  fputs(TR("</table><p class='sub'>Ausschalten wirkt ab dem n&auml;chsten Konsolenstart.</p>",
+           "</table><p class='sub'>Switching off takes effect at the next console start.</p>"), f);
+  free(txt);
+}
