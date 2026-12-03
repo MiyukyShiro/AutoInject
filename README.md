@@ -4,9 +4,9 @@ A payload for jailbroken PS5 consoles. It loads your payloads into each game whe
 game starts, sets up in-game mod menus in one click, and loads your chosen payloads at
 console start (BootManager). It shows a web page in German or English.
 
-[![Watch the demo video](docs/demo.png)](https://github.com/MiyukyShiro/AutoInject/releases/download/v3.2/AutoInject-demo.mp4)
+[![Watch the demo video](docs/demo.png)](https://github.com/MiyukyShiro/AutoInject/releases/latest/download/AutoInject-demo.mp4)
 
-**[Download AutoInject 3.2](https://github.com/MiyukyShiro/AutoInject/releases/latest)** · *Deutsch weiter unten.*
+**[Download AutoInject 3.3](https://github.com/MiyukyShiro/AutoInject/releases/latest)** · *Deutsch weiter unten.*
 
 ![The AutoInject web page](docs/screenshot.png)
 
@@ -31,6 +31,10 @@ console start (BootManager). It shows a web page in German or English.
   - in a safe order
   - skipping what already runs
   - checking that each one came up
+
+  Its **Setup** section lists every known payload with what it is for. One click
+  switches a payload on or off, and a missing one is installed through the Payload
+  Manager first. No need to edit `boot.txt` by hand.
 - **Auto-update** of payloads from the Payload Manager repository. It only installs
   higher versions and never touches local payloads.
 - **Language:** German or English, with buttons at the top right.
@@ -93,7 +97,8 @@ does not include them.
 
 AutoInject lädt beim Start eines Spiels die Payloads aus dessen Ordner und richtet
 Ingame-Mod-Menüs mit einem Klick ein. Beim Konsolenstart lädt der BootManager die
-Payloads aus `boot.txt`. Die Seite unter `http://<PS5-IP>:8095` gibt es auf Deutsch und
+Payloads aus `boot.txt`. Im Bereich **Einrichtung** schaltest du jeden Payload mit einem
+Klick ein oder aus, fehlende installiert AutoInject vorher über den Payload Manager. Die Seite unter `http://<PS5-IP>:8095` gibt es auf Deutsch und
 Englisch.
 
 Die Mod-Menüs sind **nicht** im Paket enthalten. Ein Klick auf **Herunterladen und
