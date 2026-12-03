@@ -340,21 +340,14 @@ boot_txt_enable(const char *role) {
 }
 
 
-static void*
-need_thread(void *arg) {
-  char pmid[64], role[32];
-  const char *gt = strchr(g_need, '>');
+/* Installs pmid through the Payload Manager unless a payload of this role is
+   already installed. 0 = installed (before or now). */
+static int
+pm_install_role(const char *pmid, const char *role) {
   const role_t *r = NULL;
   char path[600], file[160];
   int code;
 
-  (void)arg;
-  snprintf(pmid, sizeof(pmid), "%.*s", gt ? (int)(gt - g_need) : 0, g_need);
-  snprintf(role, sizeof(role), "%s", gt ? gt + 1 : "");
-  for(int i = 0; i < NROLES; i++) if(!strcmp(g_roles[i].id, role)) r = &g_roles[i];
-  if(!pmid[0] || !r) { g_need_running = 0; return NULL; }
-
-  /* 1. installed? else from whichever repository offers it */
   if(resolve_payload(role, path, sizeof(path), file, sizeof(file), &r)) {
     char *t = pm_fetch("GET", "/repository_payloads", &code), src[600] = "";
     jv_t repo;
@@ -372,25 +365,41 @@ need_thread(void *arg) {
     }
     free(t);
     if(!src[0]) {
-      logf_("needs: %s is in no Payload Manager source", pmid);
+      logf_("install: %s is in no Payload Manager source", pmid);
       notify(TR("AutoInject: %s fehlt und ist in keiner Payload-Manager-Quelle",
                 "AutoInject: %s is missing and in no Payload Manager source"), pmid);
-      g_need_running = 0;
-      return NULL;
+      return -1;
     }
     char eid[160], esrc[700], req[1000];
     url_enc(pmid, eid, sizeof(eid));
     url_enc(src, esrc, sizeof(esrc));
     snprintf(req, sizeof(req), "/repository_install?id=%s&source_url=%s", eid, esrc);
     char *res = pm_fetch("POST", req, &code);
-    logf_("needs: install %s -> HTTP %d %.150s", pmid, code, res ? res : "");
+    logf_("install: %s -> HTTP %d %.150s", pmid, code, res ? res : "");
     free(res);
     if(code != 200) {
       notify(TR("AutoInject: %s konnte nicht installiert werden", "AutoInject: could not install %s"), pmid);
-      g_need_running = 0;
-      return NULL;
+      return -1;
     }
   }
+  return 0;
+}
+
+
+static void*
+need_thread(void *arg) {
+  char pmid[64], role[32];
+  const char *gt = strchr(g_need, '>');
+  const role_t *r = NULL;
+
+  (void)arg;
+  snprintf(pmid, sizeof(pmid), "%.*s", gt ? (int)(gt - g_need) : 0, g_need);
+  snprintf(role, sizeof(role), "%s", gt ? gt + 1 : "");
+  for(int i = 0; i < NROLES; i++) if(!strcmp(g_roles[i].id, role)) r = &g_roles[i];
+  if(!pmid[0] || !r) { g_need_running = 0; return NULL; }
+
+  /* 1. installed? else from whichever repository offers it */
+  if(pm_install_role(pmid, role)) { g_need_running = 0; return NULL; }
 
   /* 2. BootManager loads it at every console start */
   if(boot_txt_enable(role)) logf_("needs: %s switched on in boot.txt", role);
@@ -461,6 +470,14 @@ static const setup_t g_setup[] = {
 };
 #define NSETUP (int)(sizeof(g_setup) / sizeof(g_setup[0]))
 
+/* Basic set, as the 2026 jailbreak guides set up a console after the
+   exploit (kstuff and elfldr come from the Payload Manager itself):
+   ShadowMountPlus for game images, etaHEN as the homebrew base, a PKG
+   installer and a file manager to get files onto the console. */
+static const char *g_starter[] = {"shadowmountplus", "etahen", "pkgmgr", "webfm"};
+#define NSTARTER (int)(sizeof(g_starter) / sizeof(g_starter[0]))
+static volatile int g_starter_running;
+
 
 /* 1 if role is switched on (a line without #) in boot.txt text */
 static int
@@ -502,6 +519,33 @@ boot_txt_disable(const char *role) {
 }
 
 
+/* ---------- what fits this firmware ----------
+   The etaHEN in the Payload Manager repository (official 2.5B) is not
+   confirmed on 11.00-13.60. There the community build is used, which is
+   not in any Payload Manager source: bring your own, like Leonida. */
+#define ETAHEN_COMMUNITY_URL "https://github.com/GronedWaffel/etahen-11.00-13.60/releases"
+
+static int
+fw_needs_community_etahen(void) {
+  unsigned fw = fw_code();
+  return fw >= 0x1100 && fw <= 0x1360;
+}
+
+static int
+etahen_installed(void) {
+  const role_t *r = NULL;
+  char path[600], file[160];
+  return !resolve_payload("etahen", path, sizeof(path), file, sizeof(file), &r);
+}
+
+/* Payload Manager id to install from, or NULL when this firmware needs another build */
+static const char*
+setup_pmid(const setup_t *s) {
+  if(!strcmp(s->role, "etahen") && fw_needs_community_etahen()) return NULL;
+  return s->pmid;
+}
+
+
 static const setup_t*
 setup_by_role(const char *role) {
   for(int i = 0; i < NSETUP; i++) if(!strcmp(g_setup[i].role, role)) return &g_setup[i];
@@ -531,12 +575,61 @@ boot_setup_set(const char *role, int on) {
     }
     return;
   }
-  if(!s->pmid) { logf_("setup: %s is not installed and only exists as a local payload", role); return; }
+  if(!setup_pmid(s)) { logf_("setup: %s is not installed and not offered for firmware %s", role, fw_text()); return; }
   if(g_need_running) { logf_("setup: busy, try %s again in a moment", role); return; }
   g_need_running = 1;
-  snprintf(g_need, sizeof(g_need), "%s>%s", s->pmid, role);
-  logf_("setup: installing %s through the Payload Manager", s->pmid);
+  snprintf(g_need, sizeof(g_need), "%s>%s", setup_pmid(s), role);
+  logf_("setup: installing %s through the Payload Manager", setup_pmid(s));
   if(pthread_create(&th, NULL, need_thread, NULL)) g_need_running = 0;
+  else pthread_detach(th);
+}
+
+
+/* "Install basic set": install what is missing, switch all on, load them */
+static void*
+starter_thread(void *arg) {
+  int ok = 0, bad = 0;
+  (void)arg;
+  logf_("setup: basic set started");
+  for(int i = 0; i < NSTARTER; i++) {
+    const setup_t *s = setup_by_role(g_starter[i]);
+    const role_t *r = NULL;
+    char path[600], file[160];
+    if(!s) continue;
+    if(!setup_pmid(s)) {   /* e.g. etaHEN on 11.00-13.60: only if the user brought the build */
+      if(resolve_payload(s->role, path, sizeof(path), file, sizeof(file), &r)) {
+        logf_("setup: %s skipped, firmware %s needs a build that is not in the Payload Manager", s->role, fw_text());
+        continue;
+      }
+    } else if(pm_install_role(setup_pmid(s), s->role)) { bad++; continue; }
+    if(boot_txt_enable(s->role)) logf_("setup: %s switched on in boot.txt", s->role);
+    ok++;
+  }
+  logf_("setup: basic set: %d ready, %d failed", ok, bad);
+  notify(TR("AutoInject: Grundausstattung %d bereit, %d Fehler", "AutoInject: basic set %d ready, %d failed"), ok, bad);
+  if(ok) {
+    for(int w = 0; w < 120 && g_boot_running; w++) sleep(1);   /* one run at a time */
+    if(!g_boot_running) {
+      pthread_t th;
+      g_boot_running = 1;
+      if(!pthread_create(&th, NULL, boot_thread, NULL)) pthread_detach(th);
+      else g_boot_running = 0;
+    }
+  }
+  g_starter_running = 0;
+  g_need_running = 0;
+  return NULL;
+}
+
+
+/* GET /boot/starter */
+static void
+boot_starter_start(void) {
+  pthread_t th;
+  if(g_starter_running || g_need_running) { logf_("setup: busy, try the basic set again in a moment"); return; }
+  g_starter_running = g_need_running = 1;   /* need_thread and starter share the installer */
+  g_need[0] = 0;                            /* no single row shows "installing" */
+  if(pthread_create(&th, NULL, starter_thread, NULL)) g_starter_running = g_need_running = 0;
   else pthread_detach(th);
 }
 
@@ -544,10 +637,51 @@ boot_setup_set(const char *role, int on) {
 static void
 render_boot_setup(FILE *f) {
   char *txt = read_file(BOOT_FILE, NULL);
-  int any = 0;
+  int any = 0, all = 1;
 
   for(int i = 0; i < NSETUP && txt; i++) any |= boot_txt_has(txt, g_setup[i].role);
+  for(int i = 0; i < NSTARTER; i++) {
+    const setup_t *s = setup_by_role(g_starter[i]);
+    const role_t *r = NULL;
+    char path[600], file[160];
+    if(s && !setup_pmid(s) && resolve_payload(s->role, path, sizeof(path), file, sizeof(file), &r))
+      continue;   /* not offered for this firmware and not brought: the button cannot help */
+    all &= txt && boot_txt_has(txt, g_starter[i]);
+  }
   fprintf(f, "<h2>%s</h2>", TR("Einrichtung", "Setup"));
+
+  /* firmware line */
+  unsigned fw = fw_code();
+  fprintf(f, "<p class='sub'>%s <b>%s</b>", TR("Erkannte Firmware:", "Firmware detected:"), fw_text());
+  if(fw > 0x1360)
+    fputs(TR(" &middot; <span class='err'>f&uuml;r diese Firmware ist kein &ouml;ffentlicher Jailbreak bekannt, "
+             "die Liste gilt f&uuml;r 7.00&ndash;13.60</span>",
+             " &middot; <span class='err'>no public jailbreak is known for this firmware, the list is "
+             "meant for 7.00&ndash;13.60</span>"), f);
+  else if(fw_needs_community_etahen() && !etahen_installed())
+    fputs(TR(" &middot; etaHEN aus dem Payload Manager (2.5B) ist hierf&uuml;r nicht best&auml;tigt, "
+             "daf&uuml;r gibt es ein Community-Build (siehe Zeile etaHEN)",
+             " &middot; the Payload Manager's etaHEN (2.5B) is not confirmed here, there is a community "
+             "build instead (see the etaHEN row)"), f);
+  fputs("</p>", f);
+
+  if(g_starter_running)
+    fputs(TR("<p class='hint'>Grundausstattung wird installiert &hellip; Seite in einer Minute aktualisieren.</p>",
+             "<p class='hint'>Installing the basic set &hellip; refresh this page in a minute.</p>"), f);
+  else if(!all)
+    fprintf(f, "<p class='hint'>%s<br><a class='btn' style='margin:12px 0 0' href='/boot/starter'>%s</a></p>",
+            TR("<b>Grundausstattung</b> wie in den Jailbreak-Anleitungen: ShadowMountPlus (Spiel-Abbilder), "
+               "etaHEN (Homebrew-Basis), PKG-Manager und Web-Dateimanager. Fehlende werden &uuml;ber den "
+               "Payload Manager installiert, eingeschaltet und gleich geladen.",
+               "<b>Basic set</b> as in the jailbreak guides: ShadowMountPlus (game images), etaHEN (homebrew "
+               "base), PKG-Manager and web file manager. Missing ones are installed through the Payload "
+               "Manager, switched on and loaded right away."),
+            TR("Grundausstattung installieren", "Install basic set"));
+  if(!g_starter_running && !all && fw_needs_community_etahen() && !etahen_installed())
+    fputs(TR("<p class='sub'>Auf deiner Firmware installiert der Knopf etaHEN nicht selbst: lade das Community-Build "
+             "(Link in der Zeile etaHEN) in den Payload Manager, dann schaltet AutoInject es mit ein.</p>",
+             "<p class='sub'>On your firmware the button does not install etaHEN itself: add the community "
+             "build (link in the etaHEN row) to the Payload Manager, then AutoInject switches it on too.</p>"), f);
   if(!any)
     fputs(TR("<p class='hint'>Noch nichts ausgew&auml;hlt. Schalte unten ein, was beim Konsolenstart "
              "geladen werden soll. Fehlt ein Payload, installiert AutoInject ihn &uuml;ber den Payload Manager.</p>",
@@ -578,9 +712,13 @@ render_boot_setup(FILE *f) {
       fprintf(f, "<a class='btn small grey' href='/boot/set?r=%s&on=0'>%s</a>", s->role, TR("Ausschalten", "Switch off"));
     else if(inst)
       fprintf(f, "<a class='btn small' href='/boot/set?r=%s&on=1'>%s</a>", s->role, TR("Einschalten", "Switch on"));
-    else if(s->pmid)
+    else if(setup_pmid(s))
       fprintf(f, "<a class='btn small' href='/boot/set?r=%s&on=1'>%s</a>", s->role,
               TR("Installieren und einschalten", "Install and switch on"));
+    else if(s->pmid)   /* offered, but not for this firmware */
+      fprintf(f, "<span class='dim'>%s <a href='" ETAHEN_COMMUNITY_URL "' style='color:#4be3a2'>"
+                 "GronedWaffel/etahen-11.00-13.60</a></span>",
+              TR("Community-Build f&uuml;r deine Firmware:", "Community build for your firmware:"));
     else
       fputs(TR("<span class='dim'>nur als lokaler Payload</span>", "<span class='dim'>local payload only</span>"), f);
     fputs("</td></tr>", f);
