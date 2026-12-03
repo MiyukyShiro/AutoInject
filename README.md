@@ -6,7 +6,7 @@ console start (BootManager). It shows a web page in German or English.
 
 [![Watch the demo video](docs/demo.png)](https://github.com/MiyukyShiro/AutoInject/releases/latest/download/AutoInject-demo.mp4)
 
-**[Download AutoInject 3.3](https://github.com/MiyukyShiro/AutoInject/releases/latest)** · *Deutsch weiter unten.*
+**[Download AutoInject 3.4](https://github.com/MiyukyShiro/AutoInject/releases/latest)** · *Deutsch weiter unten.*
 
 ![The AutoInject web page](docs/screenshot.png)
 
@@ -35,6 +35,11 @@ console start (BootManager). It shows a web page in German or English.
   Its **Setup** section lists every known payload with what it is for. One click
   switches a payload on or off, and a missing one is installed through the Payload
   Manager first. No need to edit `boot.txt` by hand.
+
+  **Install basic set** sets up in one click what the jailbreak guides recommend:
+  ShadowMountPlus, etaHEN, PKG-Manager and a web file manager. AutoInject detects the
+  console's firmware and only offers what fits it. On 11.00-13.60 the official etaHEN
+  is not confirmed, so AutoInject links the community build there instead of installing it.
 - **Auto-update** of payloads from the Payload Manager repository. It only installs
   higher versions and never touches local payloads.
 - **Language:** German or English, with buttons at the top right.
@@ -98,7 +103,10 @@ does not include them.
 AutoInject lädt beim Start eines Spiels die Payloads aus dessen Ordner und richtet
 Ingame-Mod-Menüs mit einem Klick ein. Beim Konsolenstart lädt der BootManager die
 Payloads aus `boot.txt`. Im Bereich **Einrichtung** schaltest du jeden Payload mit einem
-Klick ein oder aus, fehlende installiert AutoInject vorher über den Payload Manager. Die Seite unter `http://<PS5-IP>:8095` gibt es auf Deutsch und
+Klick ein oder aus, fehlende installiert AutoInject vorher über den Payload Manager.
+**Grundausstattung installieren** richtet mit einem Klick ein, was die Jailbreak-Anleitungen
+empfehlen (ShadowMountPlus, etaHEN, PKG-Manager, Web-Dateimanager), passend zur erkannten
+Firmware. Die Seite unter `http://<PS5-IP>:8095` gibt es auf Deutsch und
 Englisch.
 
 Die Mod-Menüs sind **nicht** im Paket enthalten. Ein Klick auf **Herunterladen und
